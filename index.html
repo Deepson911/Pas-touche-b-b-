@@ -3,420 +3,754 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Pas touche, bébé !</title>
+<title>Crèche Panique - Idle</title>
 <style>
-  html, body {
-    margin: 0; padding: 0; height: 100%;
-    background: #2b2438; overflow: hidden;
-    touch-action: none; user-select: none; -webkit-user-select: none;
-    font-family: monospace;
-  }
-  body { display: flex; align-items: center; justify-content: center; }
-  canvas {
-    image-rendering: pixelated; image-rendering: crisp-edges;
-    background: #000; max-width: 100vw; max-height: 100vh;
-    box-shadow: 0 0 30px rgba(0,0,0,.6);
-  }
+  :root { --bg:#241a3a; --panel:#32264f; --panel2:#3f3063; --line:#5c4a8a; --txt:#fff; --gold:#ffd166; --pink:#ff7aa8; --ok:#7be38a; --bad:#ff4d6d; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--txt); font-family: monospace; overflow:hidden; user-select:none; -webkit-user-select:none; touch-action: manipulation; }
+  #app { max-width:520px; margin:0 auto; height:100%; display:flex; flex-direction:column; }
+  #top { padding:6px 10px; display:flex; justify-content:space-between; align-items:center; background:#1a1230; border-bottom:2px solid var(--line); font-weight:bold; }
+  #top .big { font-size:18px; color:var(--pink); }
+  #top .sm { font-size:11px; color:#c9b8ee; }
+  #stars { color:var(--gold); }
+  #stage-wrap { position:relative; background:#000; border-bottom:2px solid var(--line); }
+  canvas { display:block; width:100%; image-rendering: pixelated; image-rendering: crisp-edges; }
+  #rep { position:absolute; left:6px; top:6px; font-size:10px; background:rgba(0,0,0,.55); padding:3px 6px; border-radius:4px; }
+  #tabs { display:flex; background:#1a1230; }
+  .tab { flex:1; padding:9px 0; text-align:center; font-size:12px; font-weight:bold; border:0; background:#1a1230; color:#b9a8e0; border-bottom:3px solid transparent; font-family:monospace; }
+  .tab.on { color:#fff; background:var(--panel); border-bottom-color:var(--pink); }
+  #list { flex:1; overflow-y:auto; padding:8px; background:var(--panel); }
+  .item { display:flex; align-items:center; gap:8px; padding:7px; margin-bottom:6px; background:var(--panel2); border:2px solid var(--line); border-radius:6px; }
+  .item canvas { width:40px; height:40px; flex:none; background:#241a3a; border-radius:4px; }
+  .item .info { flex:1; min-width:0; }
+  .item .nm { font-size:12px; font-weight:bold; }
+  .item .ds { font-size:10px; color:#c9b8ee; }
+  .item button { font-family:monospace; font-weight:bold; font-size:11px; padding:8px 8px; min-width:78px; border:2px solid #000; border-radius:5px; background:var(--ok); color:#102; cursor:pointer; box-shadow: 0 3px 0 #000; }
+  .item button:active { transform: translateY(2px); box-shadow: 0 1px 0 #000; }
+  .item button:disabled { background:#6a5d8a; color:#a99ccb; cursor:not-allowed; }
+  .item.max button { background:var(--gold); }
+  .prestige { text-align:center; padding:10px; }
+  .prestige button { width:100%; font-size:13px; padding:12px; background:var(--gold); }
+  #toast { position:fixed; left:50%; top:60px; transform:translateX(-50%); background:rgba(0,0,0,.8); padding:7px 14px; border-radius:6px; font-size:12px; opacity:0; transition:opacity .3s; pointer-events:none; z-index:9; border:2px solid var(--pink); }
+  #toast.show { opacity:1; }
+  .tip { font-size:10px; color:#8ecbff; text-align:center; padding:6px 10px; background:#1a1230; }
 </style>
 </head>
 <body>
-<canvas id="c" width="240" height="360"></canvas>
+<div id="app">
+  <div id="top">
+    <div><div class="big">💗 <span id="hugs">0</span></div><div class="sm">+<span id="cps">0</span>/s</div></div>
+    <div style="text-align:right"><div id="stars">⭐ <span id="starn">0</span></div><div class="sm">Bonus x<span id="mult">1</span></div></div>
+  </div>
+  <div id="stage-wrap">
+    <canvas id="c" width="260" height="130"></canvas>
+    <div id="rep"></div>
+  </div>
+  <div id="tabs">
+    <button class="tab on" data-t="guard">Gardiens</button>
+    <button class="tab" data-t="gadget">Gadgets</button>
+    <button class="tab" data-t="upg">Boosts</button>
+    <button class="tab" data-t="prest">Prestige</button>
+  </div>
+  <div id="list"></div>
+  <div class="tip">Touchez la scène pour distraire un bébé. Rangez vos produits ménagers hors de portée des enfants !</div>
+</div>
+<div id="toast"></div>
+
 <script>
-// ====== Setup ======
-const W = 240, H = 360;
-const cv = document.getElementById('c');
-const ctx = cv.getContext('2d');
-ctx.imageSmoothingEnabled = false;
-
-function fitCanvas() {
-  const s = Math.min(window.innerWidth / W, window.innerHeight / H);
-  cv.style.width = Math.floor(W * s) + 'px';
-  cv.style.height = Math.floor(H * s) + 'px';
-}
-window.addEventListener('resize', fitCanvas);
-fitCanvas();
-
-// ====== Audio (bips rétro, pas de fichiers) ======
-let actx = null;
-function beep(freq, dur, type = 'square', vol = 0.06, slide = 0) {
-  try {
-    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
-    const o = actx.createOscillator(), g = actx.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(freq, actx.currentTime);
-    if (slide) o.frequency.linearRampToValueAtTime(freq + slide, actx.currentTime + dur);
-    g.gain.setValueAtTime(vol, actx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
-    o.connect(g); g.connect(actx.destination);
-    o.start(); o.stop(actx.currentTime + dur);
-  } catch (e) {}
-}
-const sfx = {
-  place: () => beep(520, .08, 'square', .05, 200),
-  squeak: () => beep(900, .1, 'triangle', .06, -300),
-  win: () => { beep(523, .12); setTimeout(() => beep(659, .12), 120); setTimeout(() => beep(784, .2), 240); },
-  lose: () => { beep(300, .2, 'sawtooth', .06, -150); setTimeout(() => beep(200, .3, 'sawtooth', .06, -100), 200); },
-  click: () => beep(700, .05, 'square', .04),
-  honk: () => beep(180, .15, 'square', .08)
+// ==================== PIXEL ART : sprites en grilles ====================
+const PAL = {
+  '.': null, 'k':'#1d1530', 'w':'#ffffff', 's':'#ffd9b8', 'S':'#e8b48a', 'h':'#6b3f22',
+  'b':'#8ecbff', 'B':'#5aa6e6', 'n':'#2a63a8', 'r':'#ff6b6b', 'R':'#c0392b', 'y':'#ffd166',
+  'Y':'#d9a53a', 'g':'#7be38a', 'G':'#3fa955', 'p':'#c9a0ff', 'P':'#8a5fd0', 'o':'#ff9f43',
+  'c':'#bfe3f5', 'C':'#8ccbe6', 'e':'#ff7aa8', 'E':'#d6457e', 't':'#c68b59', 'T':'#8a5a35',
+  'l':'#cfd6e6', 'L':'#8d96ad', 'd':'#4a3a6e', 'u':'#a8e6ff'
 };
+function makeSprite(rows, scale = 1) {
+  const h = rows.length, w = rows[0].length;
+  const c = document.createElement('canvas'); c.width = w * scale; c.height = h * scale;
+  const x = c.getContext('2d');
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const col = PAL[rows[j][i]]; if (!col) continue;
+    x.fillStyle = col; x.fillRect(i * scale, j * scale, scale, scale);
+  }
+  return c;
+}
 
-// ====== Données du jeu ======
-const GADGETS = {
-  hochet:  { name: 'Hochet',  icon: '#ff6b6b', power: 38, dur: 3.2, cd: 4.0, range: 110 },
-  doudou:  { name: 'Doudou',  icon: '#c9a0ff', power: 30, dur: 4.5, cd: 5.0, range: 120 },
-  biberon: { name: 'Biberon', icon: '#fff6d6', power: 55, dur: 2.5, cd: 7.0, range: 90 },
-  bulles:  { name: 'Bulles',  icon: '#7fd8ff', power: 34, dur: 3.5, cd: 4.5, range: 130 },
-  musique: { name: 'Musique', icon: '#ffd166', power: 42, dur: 3.5, cd: 6.0, range: 140 },
-  chien:   { name: 'Chien',   icon: '#c68b59', power: 48, dur: 3.0, cd: 8.0, range: 150 }
-};
-const GADGET_ORDER = ['hochet', 'doudou', 'biberon', 'bulles', 'musique', 'chien'];
-
-const LEVELS = [
-  { name: 'Salon',        time: 25, speed: 12, gadgets: ['hochet', 'doudou'],                         bg: ['#f2d49b', '#e8c27a'], boss: false },
-  { name: 'Cuisine',      time: 28, speed: 15, gadgets: ['hochet', 'doudou', 'biberon'],              bg: ['#cfe8ef', '#b6d8e2'], boss: false },
-  { name: 'Salle de bain',time: 30, speed: 18, gadgets: ['hochet', 'biberon', 'bulles'],              bg: ['#b8e0d2', '#9fd1c0'], boss: false },
-  { name: 'Jardin',       time: 32, speed: 20, gadgets: ['doudou', 'bulles', 'musique'],              bg: ['#a8d878', '#8fc45f'], boss: false },
-  { name: 'Chambre',      time: 34, speed: 22, gadgets: ['hochet', 'doudou', 'musique', 'chien'],     bg: ['#e8b8d4', '#d9a0c4'], boss: false },
-  { name: 'BOSS : Bébé Ninja', time: 38, speed: 28, gadgets: ['hochet', 'biberon', 'bulles', 'musique', 'chien'], bg: ['#4a4a6a', '#3a3a58'], boss: true }
+// Bébé 14x14, 2 frames de rampement
+const BABY_A = [
+  "....hhhh......",
+  "...hssssh.....",
+  "..sssssssss...",
+  "..sksssskss...",
+  "..sssssssss...",
+  "...sSeeSss....",
+  "....sssss.....",
+  "..bbbbbbbbb...",
+  ".sbbBbbbbBbs..",
+  ".sbbbbbbbbbs..",
+  "..wwwwwwwww...",
+  "..sw.....ws...",
+  "..ss.....ss...",
+  "..............",
+];
+const BABY_B = [
+  "....hhhh......",
+  "...hssssh.....",
+  "..sssssssss...",
+  "..sksssskss...",
+  "..sssssssss...",
+  "...sSeeSss....",
+  "....sssss.....",
+  "..bbbbbbbbb...",
+  ".sbbBbbbbBbs..",
+  "..bbbbbbbbb...",
+  "..wwwwwwwww...",
+  "...ws...sw....",
+  "...ss...ss....",
+  "..............",
+];
+const BABY_HAPPY = [
+  "....hhhh......",
+  "...hssssh.....",
+  "..sssssssss...",
+  "..sssssssss...",
+  "..skssssksk...",
+  "...sRRRRss....",
+  "....sssss.....",
+  "..bbbbbbbbb...",
+  ".sbbBbbbbBbs..",
+  ".sbbbbbbbbbs..",
+  "..wwwwwwwww...",
+  "..sw.....ws...",
+  "..ss.....ss...",
+  "..............",
+];
+const BABY_EVIL = [
+  "....hhhh......",
+  "...hssssh.....",
+  "..sssssssss...",
+  "..kksssskks...",
+  "..sksssskss...",
+  "...swRRwss....",
+  "....sssss.....",
+  "..bbbbbbbbb...",
+  ".sbbBbbbbBbs..",
+  ".sbbbbbbbbbs..",
+  "..wwwwwwwww...",
+  "..sw.....ws...",
+  "..ss.....ss...",
+  "..............",
+];
+// Bouteille 12x20 : étiquette "interdit" cartoon
+const BOTTLE = [
+  "....gggg....",
+  "....gGGg....",
+  "...kccccck..",
+  "..kcwwwwwck.",
+  "..kccccccck.",
+  "..kcrrrrrck.",
+  "..kcrwwwrck.",
+  "..kcrwRwrck.",
+  "..kcrwwwrck.",
+  "..kcrrrrrck.",
+  "..kccccccck.",
+  "..kcCCCCCck.",
+  "..kcCCCCCck.",
+  "..kcCCCCCck.",
+  "...kkkkkkk..",
+];
+// Gardiens 12x14
+const GUARD_NANNY = [
+  "...kkkkkk...",
+  "..kllllllk..",
+  "..kssssssk..",
+  "..kskssksk..",
+  "..kssssssk..",
+  "...kseesk...",
+  "..kppppppk..",
+  ".kppwppwppk.",
+  ".kppppppppk.",
+  ".kppPppPppk.",
+  "..kppppppk..",
+  "..kPP..PPk..",
+  "..kkk..kkk..",
+  "............",
+];
+const GUARD_PAPA = [
+  "...kkkkkk...",
+  "..khhhhhhk..",
+  "..kssssssk..",
+  "..kskssksk..",
+  "..ksSSSSsk..",
+  "...kssssk...",
+  "..kbbbbbbk..",
+  ".kbbbwwbbbk.",
+  ".kbbbbbbbbk.",
+  ".kbbBbbBbbk.",
+  "..knnnnnnk..",
+  "..knn..nnk..",
+  "..kkk..kkk..",
+  "............",
+];
+const GUARD_NINJA = [
+  "...kkkkkk...",
+  "..kddddddk..",
+  "..kddddddk..",
+  "..kssssssk..",
+  "..kskssksk..",
+  "..kddddddk..",
+  "..kddddddk..",
+  ".kddrddrddk.",
+  ".kddddddddk.",
+  ".kddyddyddk.",
+  "..kddddddk..",
+  "..kdd..ddk..",
+  "..kkk..kkk..",
+  "............",
+];
+const GUARD_ROBOT = [
+  "....kyk.....",
+  "...kkkkkk...",
+  "..kllllllk..",
+  "..klgllglk..",
+  "..kllllllk..",
+  "..klkkkklk..",
+  "..kLLLLLLk..",
+  ".kLLyLLyLLk.",
+  ".kLLLLLLLLk.",
+  ".kLLLLLLLLk.",
+  "..kLLLLLLk..",
+  "..kLL..LLk..",
+  "..kkk..kkk..",
+  "............",
+];
+const GUARD_MAGE = [
+  "....kkkk....",
+  "...kppppk...",
+  "..kppyppPk..",
+  ".kppppppppk.",
+  "..kssssssk..",
+  "..kskssksk..",
+  "..kwwwwwwk..",
+  "..kPPPPPPk..",
+  ".kPPyPPyPPk.",
+  ".kPPPPPPPPk.",
+  ".kPPPPPPPPk.",
+  "..kPP..PPk..",
+  "..kkk..kkk..",
+  "............",
+];
+// Gadgets 12x12
+const G_HOCHET = [
+  "....rrrr....",
+  "...rrwwrr...",
+  "...rrrrrr...",
+  "....rrrr....",
+  ".....yy.....",
+  ".....yy.....",
+  ".....yy.....",
+  ".....yy.....",
+  ".....yy.....",
+  ".....YY.....",
+  ".....YY.....",
+  "............",
+];
+const G_DOUDOU = [
+  "..pp....pp..",
+  ".ppPp..pPpp.",
+  ".pppppppppp.",
+  ".pppppppppp.",
+  ".ppkpppkppp.",
+  ".pppppppppp.",
+  ".ppppeeppp..",
+  "..ppppppp...",
+  "..pPp.pPp...",
+  "..ppp.ppp...",
+  "............",
+  "............",
+];
+const G_BIBERON = [
+  "....ee......",
+  "...eeee.....",
+  "...wwww.....",
+  "..kwwwwk....",
+  "..kwwwwk....",
+  "..kyyyyk....",
+  "..kwwwwk....",
+  "..kwwwwk....",
+  "..kwwwwk....",
+  "..kyyyyk....",
+  "...kkkk.....",
+  "............",
+];
+const G_BULLES = [
+  "............",
+  "..uu....uu..",
+  ".uwwu..uwwu.",
+  ".uwuu..uuuu.",
+  "..uu....uu..",
+  "....uuuu....",
+  "...uwwwwu...",
+  "...uwuuuu...",
+  "....uuuu....",
+  "............",
+  "............",
+  "............",
+];
+const G_MUSIQUE = [
+  "......kkkk..",
+  "......kyyk..",
+  "......kk.k..",
+  "......k..k..",
+  "......k..k..",
+  "......k..k..",
+  "..kkkkk..k..",
+  ".kyyyyyk.k..",
+  ".kyyyyyk....",
+  "..kkkkk.....",
+  "............",
+  "............",
+];
+const G_CHIEN = [
+  "............",
+  ".tt.........",
+  "tTTt........",
+  "tkTtttttt...",
+  "tttttttttt..",
+  ".ttttttttt..",
+  ".ttTtttTtt..",
+  ".tt.t..t.t..",
+  ".TT.T..T.T..",
+  "............",
+  "............",
+  "............",
+];
+const G_BARRIERE = [
+  "............",
+  "r.r.r.r.r.r.",
+  "rrrrrrrrrrrr",
+  "r.r.r.r.r.r.",
+  "r.r.r.r.r.r.",
+  "rrrrrrrrrrrr",
+  "r.r.r.r.r.r.",
+  "R.R.R.R.R.R.",
+  "............",
+  "............",
+  "............",
+  "............",
+];
+const G_CAMERA = [
+  "............",
+  "..kkkkkkk...",
+  ".kLLLLLLLk..",
+  ".kLkkkkkLk..",
+  ".kLkwwwkLk..",
+  ".kLkkkkkLk..",
+  ".kLLLLLLLk..",
+  "..kkkkkkk...",
+  "...kLLLk....",
+  "...kkkkk....",
+  "............",
+  "............",
+];
+const G_ETOILE = [
+  ".....yy.....",
+  ".....yy.....",
+  "....yyyy....",
+  "yyyyyyyyyyyy",
+  ".yyyyyyyyyy.",
+  "..yyyyyyyy..",
+  "..yyyyyyyy..",
+  ".yyyy..yyyy.",
+  ".yyy....yyy.",
+  "yy........yy",
+  "............",
+  "............",
+];
+const G_COEUR = [
+  "............",
+  ".eee....eee.",
+  "eeeee..eeeee",
+  "eweeeeeeeeee",
+  "eeeeeeeeeeee",
+  ".eeeeeeeeee.",
+  "..eeeeeeee..",
+  "...eeeeee...",
+  "....eeee....",
+  ".....ee.....",
+  "............",
+  "............",
 ];
 
-// ====== État ======
-let state = 'menu'; // menu, play, win, lose, end, infini
-let levelIdx = 0;
-let infinite = false;
-let score = 0, best = +(localStorage.getItem('pasTouchBest') || 0);
-let baby, bottle, timeLeft, determination, particles, effects, cooldowns, selected, shake, msg, msgT, habit, t0, infWave;
-
-function newLevel(idx) {
-  levelIdx = idx;
-  const L = infinite ? infLevel() : LEVELS[idx];
-  baby = { x: 40 + Math.random() * 160, y: 330, vx: 0, vy: -L.speed, frame: 0, dist: 0, mood: 'det', blink: 0, stun: 0 };
-  bottle = { x: 120, y: 56 };
-  timeLeft = L.time;
-  determination = 20;
-  particles = [];
-  effects = [];
-  cooldowns = {};
-  habit = {};
-  GADGET_ORDER.forEach(g => { cooldowns[g] = 0; habit[g] = 0; });
-  selected = L.gadgets[0];
-  shake = 0; msg = ''; msgT = 0;
-  state = 'play';
+const SPR = {};
+function buildSprites() {
+  SPR.babyA = makeSprite(BABY_A, 2); SPR.babyB = makeSprite(BABY_B, 2);
+  SPR.babyH = makeSprite(BABY_HAPPY, 2); SPR.babyE = makeSprite(BABY_EVIL, 2);
+  SPR.bottle = makeSprite(BOTTLE, 2);
+  SPR.nanny = makeSprite(GUARD_NANNY, 2); SPR.papa = makeSprite(GUARD_PAPA, 2);
+  SPR.ninja = makeSprite(GUARD_NINJA, 2); SPR.robot = makeSprite(GUARD_ROBOT, 2);
+  SPR.mage = makeSprite(GUARD_MAGE, 2);
+  SPR.hochet = makeSprite(G_HOCHET, 2); SPR.doudou = makeSprite(G_DOUDOU, 2);
+  SPR.biberon = makeSprite(G_BIBERON, 2); SPR.bulles = makeSprite(G_BULLES, 2);
+  SPR.musique = makeSprite(G_MUSIQUE, 2); SPR.chien = makeSprite(G_CHIEN, 2);
+  SPR.barriere = makeSprite(G_BARRIERE, 2); SPR.camera = makeSprite(G_CAMERA, 2);
+  SPR.etoile = makeSprite(G_ETOILE, 2); SPR.coeur = makeSprite(G_COEUR, 2);
 }
-function infLevel() {
-  const n = infWave;
-  const pool = GADGET_ORDER.slice(0, Math.min(6, 2 + Math.floor(n / 2)));
-  return { name: 'Vague ' + (n + 1), time: 25, speed: 14 + n * 2.2, gadgets: pool,
-           bg: ['#f2d49b', '#e8c27a'], boss: n % 5 === 4 };
+buildSprites();
+
+// ==================== DONNÉES ====================
+const GUARDS = [
+  { id:'nanny', name:'Nounou',       desc:'Berce les bébés. +0.5 💗/s', base:15,     cps:0.5,   grow:1.15, spr:'nanny' },
+  { id:'papa',  name:'Papa épuisé',  desc:'Café et patience. +3 💗/s',  base:120,    cps:3,     grow:1.15, spr:'papa' },
+  { id:'ninja', name:'Ninja-sitter', desc:'Rapide et discret. +14 💗/s',base:900,    cps:14,    grow:1.15, spr:'ninja' },
+  { id:'robot', name:'Robot-nounou', desc:'Ne dort jamais. +70 💗/s',   base:7500,   cps:70,    grow:1.16, spr:'robot' },
+  { id:'mage',  name:'Mage des bulles',desc:'Magie douce. +400 💗/s',   base:60000,  cps:400,   grow:1.17, spr:'mage' },
+];
+const GADGETS = [
+  { id:'hochet',  name:'Hochet',      desc:'Clic x2 (+1 par niv.)',      base:25,    grow:1.5, clickAdd:1,  spr:'hochet' },
+  { id:'doudou',  name:'Doudou géant',desc:'+1 clic par niveau',         base:200,   grow:1.6, clickAdd:5,  spr:'doudou' },
+  { id:'biberon', name:'Biberon magique',desc:'Gardiens +5% par niveau', base:1500,  grow:1.7, gMult:0.05,  spr:'biberon' },
+  { id:'bulles',  name:'Machine à bulles',desc:'Bébés plus lents (-4%/niv)',base:4000,grow:1.8, slow:0.04,   spr:'bulles' },
+  { id:'musique', name:'Mobile musical',desc:'Gains +8% par niveau',     base:12000, grow:1.85,allMult:0.08, spr:'musique' },
+  { id:'chien',   name:'Chien de garde',desc:'Rattrape 1 bébé sur 4/niv',base:30000, grow:2.0, save:0.04,   spr:'chien' },
+];
+const UPGS = [
+  { id:'barriere', name:'Barrière parc',  desc:'Réduit l\'attrait de la bouteille', base:100,   grow:2.2, max:10, spr:'barriere' },
+  { id:'camera',   name:'Caméra bébé',    desc:'Moins de perte de réputation',      base:500,   grow:2.4, max:10, spr:'camera' },
+  { id:'spawn',    name:'Plus de bébés',  desc:'+1 bébé max (plus de gains)',       base:800,   grow:2.8, max:7,  spr:'babyA' },
+  { id:'luck',     name:'Chance de câlin',desc:'Chance de câlin bonus x3',          base:2500,  grow:2.2, max:10, spr:'coeur' },
+];
+
+// ==================== ÉTAT ====================
+const SAVE_KEY = 'crechePanique_v1';
+let S = {
+  hugs: 0, total: 0, stars: 0, rep: 100,
+  guards: {}, gadgets: {}, upgs: {},
+  lastSave: Date.now(), prestiges: 0
+};
+function loadGame() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (raw) { const d = JSON.parse(raw); Object.assign(S, d); }
+  } catch (e) {}
+  GUARDS.forEach(g => S.guards[g.id] = S.guards[g.id] || 0);
+  GADGETS.forEach(g => S.gadgets[g.id] = S.gadgets[g.id] || 0);
+  UPGS.forEach(u => S.upgs[u.id] = S.upgs[u.id] || 0);
 }
-function curLevel() { return infinite ? infLevel() : LEVELS[levelIdx]; }
+function saveGame() { S.lastSave = Date.now(); try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} }
+loadGame();
 
-// ====== Entrées ======
-function pointer(e) {
-  const r = cv.getBoundingClientRect();
-  const p = e.touches ? e.touches[0] : e;
-  return { x: (p.clientX - r.left) * W / r.width, y: (p.clientY - r.top) * H / r.height };
+// ==================== CALCULS ====================
+function starMult() { return 1 + S.stars * 0.1; }
+function gadgetLvl(id) { return S.gadgets[id] || 0; }
+function allMult() { return starMult() * (1 + gadgetLvl('musique') * 0.08); }
+function guardMult() { return 1 + gadgetLvl('biberon') * 0.05; }
+function cps() {
+  let t = 0;
+  GUARDS.forEach(g => t += g.cps * S.guards[g.id]);
+  return t * guardMult() * allMult() * (S.rep / 100 * 0.5 + 0.5);
 }
-function onDown(e) {
-  e.preventDefault();
-  const p = pointer(e);
-  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {} }
-  if (state === 'menu') {
-    if (p.y > 205 && p.y < 235) { infinite = false; sfx.click(); newLevel(0); score = 0; }
-    else if (p.y > 245 && p.y < 275) { infinite = true; infWave = 0; sfx.click(); newLevel(0); score = 0; }
-    return;
-  }
-  if (state === 'win') { sfx.click(); if (infinite) { infWave++; newLevel(0); } else if (levelIdx + 1 >= LEVELS.length) state = 'end'; else newLevel(levelIdx + 1); return; }
-  if (state === 'lose' || state === 'end') { sfx.click(); state = 'menu'; return; }
-  if (state !== 'play') return;
-
-  const L = curLevel();
-  // barre de gadgets en bas
-  if (p.y > H - 44) {
-    const n = L.gadgets.length, w = W / n;
-    const i = Math.floor(p.x / w);
-    if (L.gadgets[i]) { selected = L.gadgets[i]; sfx.click(); }
-    return;
-  }
-  // placer le gadget
-  const g = GADGETS[selected];
-  if (cooldowns[selected] > 0) { showMsg('Recharge...'); return; }
-  placeGadget(selected, p.x, p.y);
+function clickValue() {
+  let v = 1 + gadgetLvl('hochet') * 1 + gadgetLvl('doudou') * 5;
+  v += cps() * 0.05;
+  return v * allMult();
 }
-cv.addEventListener('mousedown', onDown);
-cv.addEventListener('touchstart', onDown, { passive: false });
+function maxBabies() { return 3 + S.upgs.spawn; }
+function babySpeed() { return Math.max(0.35, (1 - gadgetLvl('bulles') * 0.04)) * 0.5; }
+function bottleAttract() { return Math.max(0.3, 1 - S.upgs.barriere * 0.07); }
+function repLoss() { return Math.max(1, 8 - S.upgs.camera * 0.6); }
+function costOf(item, lvl) { return Math.floor(item.base * Math.pow(item.grow, lvl)); }
+function fmt(n) {
+  if (n < 1000) return n < 10 ? n.toFixed(1).replace(/\.0$/, '') : Math.floor(n).toString();
+  const u = ['K','M','B','T','Qa','Qi'];
+  let i = -1; while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  return n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0) + u[i];
+}
+function prestigeGain() { return Math.floor(Math.sqrt(S.total / 50000)); }
 
-function showMsg(t) { msg = t; msgT = 1.2; }
+// ==================== SCÈNE (canvas) ====================
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+const CW = 260, CH = 130;
+let babies = [], floaters = [], sparks = [], clouds = [];
+const bottle = { x: 130, y: 22 };
 
-function placeGadget(key, x, y) {
-  const g = GADGETS[key];
-  const h = habit[key];
-  const eff = Math.max(0.25, 1 - h * 0.28); // le bébé s'habitue
-  habit[key] = h + 1;
-  cooldowns[key] = g.cd;
-  effects.push({ key, x, y, t: g.dur, max: g.dur, power: g.power * eff, range: g.range, a: 0 });
-  sfx.place();
-  if (eff < 0.6) showMsg('Il s\'habitue ! Varie !');
-  // les autres gadgets "récupèrent" l'habitude
-  GADGET_ORDER.forEach(k => { if (k !== key) habit[k] = Math.max(0, habit[k] - 0.5); });
-  for (let i = 0; i < 8; i++) particles.push({ x, y, vx: (Math.random() - .5) * 60, vy: (Math.random() - .5) * 60, t: .5, c: g.icon });
+function spawnBaby() {
+  babies.push({
+    x: 12 + Math.random() * (CW - 24), y: CH - 8,
+    ph: Math.random() * 6, mood: 'n', distract: 0, tx: 0, ty: 0, wob: Math.random() * 6,
+    sp: 0.8 + Math.random() * 0.5
+  });
+}
+function addFloater(x, y, text, color) { floaters.push({ x, y, text, color, t: 1.1 }); }
+function addSparks(x, y, color, n = 8) {
+  for (let i = 0; i < n; i++) sparks.push({ x, y, vx: (Math.random() - .5) * 60, vy: -Math.random() * 40 - 10, t: .6, c: color });
 }
 
-// ====== Boucle de mise à jour ======
-function update(dt) {
-  if (state !== 'play') return;
-  const L = curLevel();
-  timeLeft -= dt;
-  if (shake > 0) shake -= dt;
-  if (msgT > 0) msgT -= dt;
-  for (const k in cooldowns) if (cooldowns[k] > 0) cooldowns[k] -= dt;
-
-  // gadgets actifs
-  let distract = 0;
-  let target = null, bestPull = 0;
-  for (const e of effects) {
-    e.t -= dt; e.a += dt;
-    const dx = e.x - baby.x, dy = e.y - baby.y;
-    const d = Math.hypot(dx, dy);
-    if (d < e.range) {
-      const pull = e.power * (1 - d / e.range * 0.5);
-      distract += pull;
-      if (pull > bestPull) { bestPull = pull; target = e; }
+function drawFloor() {
+  // sol en parquet avec dégradé de teintes
+  for (let y = 0; y < CH; y += 10)
+    for (let x = 0; x < CW; x += 20) {
+      const off = (y / 10) % 2 ? 10 : 0;
+      ctx.fillStyle = ((x + off) / 20 + y / 10) % 2 ? '#e8c27a' : '#f0cf8c';
+      ctx.fillRect(x - off, y, 20, 10);
+      ctx.fillStyle = 'rgba(120,80,30,.25)';
+      ctx.fillRect(x - off, y + 9, 20, 1);
     }
-  }
-  effects = effects.filter(e => e.t > 0);
-
-  // détermination du bébé : monte doucement, baisse avec la distraction
-  const rise = (L.boss ? 7 : 4.5) + (infinite ? infWave * 0.4 : levelIdx * 0.6);
-  determination += rise * dt - distract * dt * 0.55;
-  determination = Math.max(0, Math.min(100, determination));
-
-  // mouvement
-  const dToBottle = Math.hypot(bottle.x - baby.x, bottle.y - baby.y);
-  let dirx = (bottle.x - baby.x) / dToBottle, diry = (bottle.y - baby.y) / dToBottle;
-  let spd = L.speed * (0.4 + determination / 100 * 0.9);
-
-  if (distract > 0 && target) {
-    // attiré par le gadget
-    const tdx = target.x - baby.x, tdy = target.y - baby.y, td = Math.hypot(tdx, tdy) || 1;
-    const w = Math.min(1, distract / 60);
-    dirx = dirx * (1 - w) + (tdx / td) * w;
-    diry = diry * (1 - w) + (tdy / td) * w;
-    const m = Math.hypot(dirx, diry) || 1; dirx /= m; diry /= m;
-    if (td < 14) spd *= 0.15; // bébé occupé avec le gadget
-    baby.mood = 'happy';
-  } else baby.mood = determination > 70 ? 'evil' : 'det';
-
-  baby.x += dirx * spd * dt;
-  baby.y += diry * spd * dt;
-  baby.x = Math.max(14, Math.min(W - 14, baby.x));
-  baby.y = Math.max(40, Math.min(H - 60, baby.y));
-  baby.frame += dt * (spd / 6);
-  baby.dir = dirx;
-
-  // particules
-  particles.forEach(p => { p.x += p.vx * dt; p.y += p.vy * dt; p.t -= dt; });
-  particles = particles.filter(p => p.t > 0);
-
-  // défaite
-  if (Math.hypot(bottle.x - baby.x, bottle.y - baby.y) < 16) {
-    state = 'lose'; sfx.lose();
-    if (infinite) { if (infWave > best) { best = infWave; localStorage.setItem('pasTouchBest', best); } }
-    return;
-  }
-  // victoire
-  if (timeLeft <= 0) {
-    score += Math.round(100 + determination * -0.0 + (100 - determination));
-    state = 'win'; sfx.win();
-  }
+  // mur du haut
+  ctx.fillStyle = '#9d7bd6'; ctx.fillRect(0, 0, CW, 16);
+  ctx.fillStyle = '#7e5cb8'; ctx.fillRect(0, 12, CW, 4);
+  ctx.fillStyle = '#5c4a8a'; ctx.fillRect(0, 16, CW, 2);
+  // petits motifs sur le mur
+  for (let i = 0; i < CW; i += 26) { ctx.fillStyle = '#b79ae8'; ctx.fillRect(i + 4, 4, 3, 3); ctx.fillRect(i + 15, 7, 2, 2); }
+  // tapis rond au centre
+  ctx.fillStyle = 'rgba(255,122,168,.35)';
+  ctx.beginPath(); ctx.ellipse(130, 78, 70, 26, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.22)';
+  ctx.beginPath(); ctx.ellipse(130, 78, 50, 18, 0, 0, 7); ctx.fill();
 }
 
-// ====== Dessin ======
-function rect(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); }
-function txt(s, x, y, size, color, align = 'center') {
-  ctx.font = 'bold ' + size + 'px monospace';
-  ctx.textAlign = align; ctx.fillStyle = '#000'; ctx.fillText(s, x + 1, y + 1);
-  ctx.fillStyle = color; ctx.fillText(s, x, y);
+function drawBottleSprite(t) {
+  const bob = Math.sin(t * 3) * 1;
+  const s = SPR.bottle;
+  ctx.fillStyle = 'rgba(0,0,0,.28)';
+  ctx.beginPath(); ctx.ellipse(bottle.x, bottle.y + 17, 11, 3, 0, 0, 7); ctx.fill();
+  ctx.drawImage(s, Math.round(bottle.x - s.width / 2), Math.round(bottle.y - s.height / 2 + bob));
+  // petit "!" pulsant
+  if (Math.sin(t * 6) > 0) { ctx.fillStyle = '#ff4d6d'; ctx.fillRect(bottle.x + 14, bottle.y - 12, 2, 6); ctx.fillRect(bottle.x + 14, bottle.y - 4, 2, 2); }
 }
 
-function drawBackground(L) {
-  // damier de sol
-  for (let y = 0; y < H - 44; y += 20)
-    for (let x = 0; x < W; x += 20)
-      rect(x, y, 20, 20, ((x + y) / 20) % 2 ? L.bg[0] : L.bg[1]);
-  // plinthe en haut
-  rect(0, 0, W, 28, 'rgba(0,0,0,0.25)');
-}
-
-function drawBottle(x, y, t) {
-  const bob = Math.sin(t * 4) * 1.5;
-  y += bob;
-  // bouteille cartoon : couleur vive, étiquette avec symbole "interdit"
-  rect(x - 6, y - 12, 12, 4, '#9be37a');     // bouchon
-  rect(x - 7, y - 8, 14, 22, '#e8f6ff');     // corps
-  rect(x - 7, y - 8, 14, 2, '#bfe3f5');
-  rect(x - 6, y, 12, 9, '#ff4d6d');          // étiquette
-  // symbole interdit
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(x, y + 4.5, 3.2, 0, 7); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(x - 2, y + 7); ctx.lineTo(x + 2, y + 2); ctx.stroke();
-  txt('!', x + 14, y - 4, 10, '#ff4d6d');
-}
-
-function drawBaby(b, t) {
-  const x = Math.round(b.x), y = Math.round(b.y);
-  const wob = Math.sin(b.frame * 2) * 1.5;
-  // ombre
-  ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(x - 8, y + 9, 16, 3);
-  // corps (grenouillère)
-  rect(x - 7, y - 2 + wob * .3, 14, 10, '#8ecbff');
-  rect(x - 7, y - 2 + wob * .3, 14, 2, '#6fb4ee');
-  // mains/pieds qui rampent
-  const ph = Math.sin(b.frame * 2) > 0;
-  rect(x - 9, y + (ph ? 5 : 8), 4, 4, '#ffd9b8');
-  rect(x + 5, y + (ph ? 8 : 5), 4, 4, '#ffd9b8');
-  // tête
-  rect(x - 7, y - 13, 14, 12, '#ffd9b8');
-  rect(x - 3, y - 15, 6, 2, '#5a3a22'); // mèche
-  // yeux selon l'humeur
-  if (b.mood === 'happy') {
-    rect(x - 4, y - 8, 2, 1, '#222'); rect(x + 2, y - 8, 2, 1, '#222');
-    rect(x - 2, y - 4, 4, 1, '#c0392b'); // sourire
-  } else if (b.mood === 'evil') {
-    rect(x - 5, y - 9, 3, 2, '#222'); rect(x + 2, y - 9, 3, 2, '#222');
-    rect(x - 5, y - 10, 3, 1, '#222'); rect(x + 2, y - 10, 3, 1, '#222');
-    rect(x - 3, y - 4, 6, 1, '#c0392b');
-    rect(x - 3, y - 3, 1, 1, '#fff'); rect(x + 2, y - 3, 1, 1, '#fff');
-  } else {
-    rect(x - 4, y - 9, 2, 3, '#222'); rect(x + 2, y - 9, 2, 3, '#222');
-    rect(x - 2, y - 4, 4, 1, '#c0392b');
-  }
-  // couche visible
-  rect(x - 6, y + 5, 12, 3, '#fff');
-}
-
-function drawEffect(e, t) {
-  const g = GADGETS[e.key];
-  const x = e.x, y = e.y, k = e.t / e.max;
-  ctx.globalAlpha = Math.min(1, k * 2);
-  // cercle de portée
-  ctx.strokeStyle = g.icon; ctx.lineWidth = 1;
-  ctx.setLineDash([3, 3]);
-  ctx.beginPath(); ctx.arc(x, y, e.range * (1 - k * .15), 0, 7); ctx.stroke();
-  ctx.setLineDash([]);
-  if (e.key === 'hochet') {
-    const s = Math.sin(e.a * 18) * 2;
-    rect(x - 2 + s, y - 8, 4, 8, '#ffcc00'); rect(x - 5 + s, y - 14, 10, 7, '#ff6b6b');
-  } else if (e.key === 'doudou') {
-    rect(x - 9, y - 9, 18, 14, '#c9a0ff'); rect(x - 7, y - 11, 4, 4, '#c9a0ff'); rect(x + 3, y - 11, 4, 4, '#c9a0ff');
-    rect(x - 4, y - 5, 2, 2, '#222'); rect(x + 2, y - 5, 2, 2, '#222');
-  } else if (e.key === 'biberon') {
-    rect(x - 4, y - 14, 8, 3, '#ffb3c1'); rect(x - 5, y - 11, 10, 14, '#fff'); rect(x - 5, y - 4, 10, 7, '#fffbe6');
-  } else if (e.key === 'bulles') {
-    for (let i = 0; i < 6; i++) {
-      const bx = x + Math.sin(e.a * 2 + i * 1.7) * 16, by = y - ((e.a * 18 + i * 9) % 30);
-      ctx.strokeStyle = '#bfeaff'; ctx.beginPath(); ctx.arc(bx, by, 3 + i % 3, 0, 7); ctx.stroke();
-    }
-  } else if (e.key === 'musique') {
-    for (let i = 0; i < 3; i++) txt('♪', x + Math.sin(e.a * 3 + i * 2) * 14, y - ((e.a * 20 + i * 12) % 30), 12, '#ffd166');
-    rect(x - 7, y - 4, 14, 8, '#ffd166');
-  } else if (e.key === 'chien') {
-    const j = Math.abs(Math.sin(e.a * 8)) * 3;
-    rect(x - 8, y - 6 - j, 16, 9, '#c68b59'); rect(x - 10, y - 10 - j, 7, 7, '#c68b59');
-    rect(x - 9, y - 8 - j, 1, 1, '#222'); rect(x + 7, y - 9 - j, 4, 2, '#7a4a28');
-    if (Math.sin(e.a * 8) > 0.6) txt('OUAF!', x, y - 20, 8, '#fff');
-  }
-  ctx.globalAlpha = 1;
-}
-
-function drawHUD(L) {
-  // jauge de détermination
-  rect(10, 6, 120, 10, '#000');
-  const col = determination > 70 ? '#ff4d6d' : determination > 40 ? '#ffb347' : '#7be38a';
-  rect(11, 7, Math.round(118 * determination / 100), 8, col);
-  txt('DETERMINATION', 70, 24, 7, '#fff');
-  // timer
-  txt(Math.ceil(timeLeft) + 's', W - 30, 15, 12, '#fff', 'center');
-  // nom du niveau
-  txt(L.name, W - 60, 25, 7, '#fff', 'center');
-  // message
-  if (msgT > 0) txt(msg, W / 2, 50, 9, '#ffff66');
-  // barre de gadgets
-  rect(0, H - 44, W, 44, '#241a3a');
-  rect(0, H - 44, W, 2, '#5c4a8a');
-  const n = L.gadgets.length, w = W / n;
-  L.gadgets.forEach((k, i) => {
-    const g = GADGETS[k], x = i * w;
-    const sel = selected === k;
-    rect(x + 3, H - 40, w - 6, 36, sel ? '#5c4a8a' : '#3a2d5c');
-    if (sel) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.strokeRect(x + 3.5, H - 39.5, w - 7, 35); }
-    rect(x + w / 2 - 6, H - 36, 12, 12, g.icon);
-    txt(g.name, x + w / 2, H - 14, 7, '#fff');
-    if (cooldowns[k] > 0) {
-      const f = cooldowns[k] / g.cd;
-      ctx.fillStyle = 'rgba(0,0,0,.65)';
-      ctx.fillRect(x + 3, H - 40, w - 6, 36 * f);
-    }
+function drawGuards(t) {
+  // les gardiens se placent en bas, sur les côtés, par ordre d'achat
+  const slots = [];
+  GUARDS.forEach(g => { const n = Math.min(S.guards[g.id], 3); for (let i = 0; i < n; i++) slots.push(g); });
+  slots.forEach((g, i) => {
+    const side = i % 2 === 0 ? 0 : 1;
+    const row = Math.floor(i / 2);
+    const x = side === 0 ? 16 + row * 22 : CW - 40 - row * 22;
+    const y = CH - 36 - (row % 2) * 6;
+    const s = SPR[g.spr];
+    const bob = Math.round(Math.sin(t * 2 + i) * 1);
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(x + 12, y + 28, 10, 3, 0, 0, 7); ctx.fill();
+    ctx.drawImage(s, x, y + bob);
   });
 }
 
-function drawMenu(t) {
-  ctx.fillStyle = '#2b2438'; ctx.fillRect(0, 0, W, H);
-  for (let y = 0; y < H; y += 20) for (let x = 0; x < W; x += 20)
-    if (((x + y) / 20) % 2) rect(x, y, 20, 20, '#322a45');
-  txt('PAS TOUCHE,', W / 2, 60, 22, '#ffd166');
-  txt('BÉBÉ !', W / 2, 88, 28, '#ff6b6b');
-  drawBottle(60, 140, t);
-  const fake = { x: 150 + Math.sin(t) * 10, y: 140, frame: t * 6, mood: 'evil' };
-  drawBaby(fake, t);
-  rect(40, 205, 160, 30, '#5c4a8a'); txt('JOUER', W / 2, 226, 14, '#fff');
-  rect(40, 245, 160, 30, '#3a2d5c'); txt('MODE INFINI', W / 2, 266, 12, '#fff');
-  txt('Record infini : ' + best + ' vagues', W / 2, 300, 8, '#aaa');
-  txt('Rangez vos produits ménagers', W / 2, 330, 7, '#8ecbff');
-  txt('hors de portée des enfants !', W / 2, 342, 7, '#8ecbff');
+function drawBaby(b, t) {
+  const frame = Math.sin(b.ph * 2) > 0 ? SPR.babyA : SPR.babyB;
+  let spr = frame;
+  if (b.distract > 0) spr = SPR.babyH;
+  else if (b.y < 50) spr = SPR.babyE;
+  const x = Math.round(b.x - spr.width / 2), y = Math.round(b.y - spr.height / 2);
+  ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(b.x, b.y + 12, 9, 3, 0, 0, 7); ctx.fill();
+  ctx.drawImage(spr, x, y + Math.round(Math.sin(b.ph * 2) * 0.8));
+  // "zzz" / coeur quand distrait
+  if (b.distract > 0) { ctx.drawImage(SPR.coeur, Math.round(b.x - 6), Math.round(b.y - 26 - Math.sin(t * 5) * 2), 12, 12); }
 }
 
-function drawOverlay(title, sub, color) {
-  ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(0, 0, W, H);
-  txt(title, W / 2, 150, 24, color);
-  const lines = sub.split('\n');
-  lines.forEach((l, i) => txt(l, W / 2, 185 + i * 14, 9, '#fff'));
-  txt('Touchez pour continuer', W / 2, 260, 9, '#ffd166');
+function draw(t) {
+  drawFloor();
+  drawBottleSprite(t);
+  drawGuards(t);
+  babies.sort((a, b) => a.y - b.y).forEach(b => drawBaby(b, t));
+  sparks.forEach(p => { ctx.globalAlpha = Math.max(0, p.t * 2); ctx.fillStyle = p.c; ctx.fillRect(Math.round(p.x), Math.round(p.y), 2, 2); });
+  ctx.globalAlpha = 1;
+  floaters.forEach(f => {
+    ctx.globalAlpha = Math.min(1, f.t * 2);
+    ctx.font = 'bold 9px monospace'; ctx.textAlign = 'center';
+    ctx.fillStyle = '#000'; ctx.fillText(f.text, f.x + 1, f.y + 1);
+    ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, f.y);
+  });
+  ctx.globalAlpha = 1;
 }
 
-// ====== Rendu principal ======
-let last = performance.now(), tAll = 0;
-function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
-  last = now; tAll += dt;
-  update(dt);
+// ==================== LOGIQUE DU JEU ====================
+function toast(msg) {
+  const el = document.getElementById('toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 1800);
+}
 
-  ctx.save();
-  if (state === 'menu') { drawMenu(tAll); }
-  else {
-    const L = curLevel();
-    if (shake > 0) ctx.translate((Math.random() - .5) * 4, (Math.random() - .5) * 4);
-    drawBackground(L);
-    drawBottle(bottle.x, bottle.y, tAll);
-    effects.forEach(e => drawEffect(e, tAll));
-    drawBaby(baby, tAll);
-    particles.forEach(p => { ctx.globalAlpha = Math.max(0, p.t * 2); rect(p.x, p.y, 3, 3, p.c); ctx.globalAlpha = 1; });
-    drawHUD(L);
-    if (state === 'win') drawOverlay('BRAVO !', infinite ? 'Vague ' + (infWave + 1) + ' survécue !' : 'Bébé détourné avec succès !\nScore : ' + score, '#7be38a');
-    if (state === 'lose') {
-      ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(0, 0, W, H);
-      txt('NOOOON !', W / 2, 140, 26, '#ff4d6d');
-      txt('Le bébé a atteint la bouteille...', W / 2, 170, 8, '#fff');
-      txt('(Heureusement, c\'est un jeu !)', W / 2, 184, 8, '#fff');
-      if (infinite) txt('Vagues réussies : ' + infWave, W / 2, 215, 10, '#ffd166');
-      txt('Touchez pour revenir au menu', W / 2, 260, 9, '#ffd166');
+function catchBaby(b, bonus = false) {
+  const lucky = Math.random() < 0.05 + S.upgs.luck * 0.03;
+  let gain = Math.max(2, cps() * 3 + clickValue()) * (lucky ? 3 : 1);
+  S.hugs += gain; S.total += gain;
+  addFloater(b.x, b.y - 14, '+' + fmt(gain) + (lucky ? ' !!' : ''), lucky ? '#ffd166' : '#ff7aa8');
+  addSparks(b.x, b.y, lucky ? '#ffd166' : '#ff7aa8', lucky ? 14 : 8);
+}
+
+function loseBaby(b) {
+  S.rep = Math.max(0, S.rep - repLoss());
+  addFloater(bottle.x, bottle.y + 24, 'Noooon !', '#ff4d6d');
+  addSparks(bottle.x, bottle.y + 10, '#ff4d6d', 10);
+  if (S.rep <= 0) { S.rep = 25; toast('Réputation au plus bas ! La crèche rame...'); }
+}
+
+let last = performance.now(), tAll = 0, spawnT = 0, saveT = 0, hudT = 0;
+function tick(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now; tAll += dt;
+
+  // apparition des bébés
+  spawnT -= dt;
+  if (babies.length < maxBabies() && spawnT <= 0) { spawnBaby(); spawnT = 1.4 + Math.random() * 1.2; }
+
+  // revenu passif
+  const inc = cps() * dt; S.hugs += inc; S.total += inc;
+  // la réputation remonte doucement
+  S.rep = Math.min(100, S.rep + dt * 0.4);
+
+  // mouvement des bébés + sauvetage automatique par les gardiens
+  const guardPower = Math.min(4, 0.15 * Math.sqrt(GUARDS.reduce((a, g) => a + S.guards[g.id], 0)));
+  for (let i = babies.length - 1; i >= 0; i--) {
+    const b = babies[i];
+    b.ph += dt * 6;
+    if (b.distract > 0) {
+      b.distract -= dt;
+      b.x += (b.tx - b.x) * dt * 2;
+      if (b.distract <= 0) { catchBaby(b); babies.splice(i, 1); continue; }
+    } else {
+      const dx = bottle.x - b.x, dy = bottle.y + 6 - b.y, d = Math.hypot(dx, dy) || 1;
+      const v = 22 * b.sp * babySpeed() * bottleAttract() * (1.4 - guardPower * 0.18);
+      b.x += dx / d * v * dt * 2 + Math.sin(b.ph * 0.6 + b.wob) * 0.2;
+      b.y += dy / d * v * dt * 2;
+      // sauvetage par gardiens : probabilité par seconde, augmentée par le chien
+      const rescue = (0.06 + guardPower * 0.12 + gadgetLvl('chien') * 0.04) * dt;
+      if (b.y < 90 && Math.random() < rescue) { b.distract = 0.5; b.tx = b.x; }
+      if (d < 12) { loseBaby(b); babies.splice(i, 1); continue; }
     }
-    if (state === 'end') drawOverlay('VICTOIRE TOTALE !', 'Vous êtes le meilleur\ngardien du monde !\nScore final : ' + score, '#ffd166');
   }
-  ctx.restore();
-  requestAnimationFrame(loop);
+  floaters.forEach(f => { f.y -= dt * 14; f.t -= dt; }); floaters = floaters.filter(f => f.t > 0);
+  sparks.forEach(p => { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 90 * dt; p.t -= dt; }); sparks = sparks.filter(p => p.t > 0);
+
+  draw(tAll);
+
+  hudT -= dt; if (hudT <= 0) { hudT = 0.15; updateHUD(); }
+  saveT -= dt; if (saveT <= 0) { saveT = 10; saveGame(); }
+  requestAnimationFrame(tick);
 }
-requestAnimationFrame(loop);
+
+// ==================== ENTRÉES ====================
+function stagePoint(e) {
+  const r = cv.getBoundingClientRect(); const p = e.touches ? e.touches[0] : e;
+  return { x: (p.clientX - r.left) * CW / r.width, y: (p.clientY - r.top) * CH / r.height };
+}
+function onStageDown(e) {
+  e.preventDefault();
+  const p = stagePoint(e);
+  let hit = null, bd = 28;
+  babies.forEach(b => { const d = Math.hypot(b.x - p.x, b.y - p.y); if (d < bd && b.distract <= 0) { bd = d; hit = b; } });
+  if (hit) { hit.distract = 0.35; hit.tx = hit.x; const v = clickValue(); S.hugs += v; S.total += v; addFloater(p.x, p.y - 8, '+' + fmt(v), '#7be38a'); addSparks(p.x, p.y, '#7be38a', 6); }
+  else { const v = clickValue() * 0.2; S.hugs += v; S.total += v; addFloater(p.x, p.y - 8, '+' + fmt(v), '#c9b8ee'); }
+}
+cv.addEventListener('mousedown', onStageDown);
+cv.addEventListener('touchstart', onStageDown, { passive: false });
+
+// ==================== INTERFACE ====================
+let tab = 'guard';
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('on')); b.classList.add('on');
+  tab = b.dataset.t; renderList();
+});
+
+function iconCanvas(sprKey) {
+  const c = document.createElement('canvas'); c.width = 28; c.height = 28;
+  const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
+  const s = SPR[sprKey]; const sc = Math.min(28 / s.width, 28 / s.height);
+  const w = s.width * sc, h = s.height * sc; x.drawImage(s, (28 - w) / 2, (28 - h) / 2, w, h);
+  return c;
+}
+
+let listCache = '';
+function renderList() {
+  const el = document.getElementById('list'); el.innerHTML = '';
+  if (tab === 'prest') { renderPrestige(el); return; }
+  const defs = tab === 'guard' ? GUARDS : tab === 'gadget' ? GADGETS : UPGS;
+  const store = tab === 'guard' ? S.guards : tab === 'gadget' ? S.gadgets : S.upgs;
+  defs.forEach(d => {
+    const lvl = store[d.id] || 0;
+    const max = d.max || Infinity; const isMax = lvl >= max;
+    const cost = costOf(d, lvl);
+    const div = document.createElement('div'); div.className = 'item' + (isMax ? ' max' : '');
+    div.appendChild(iconCanvas(d.spr));
+    const info = document.createElement('div'); info.className = 'info';
+    info.innerHTML = '<div class="nm">' + d.name + ' <span style="color:#ffd166">Niv.' + lvl + (d.max ? '/' + d.max : '') + '</span></div><div class="ds">' + d.desc + '</div>';
+    div.appendChild(info);
+    const btn = document.createElement('button'); btn.dataset.id = d.id;
+    btn.textContent = isMax ? 'MAX' : '💗 ' + fmt(cost); btn.disabled = isMax || S.hugs < cost;
+    btn.onclick = () => {
+      if (S.hugs < cost) return;
+      S.hugs -= cost; store[d.id] = lvl + 1; sfxBuy(); renderList(); updateHUD();
+    };
+    div.appendChild(btn); el.appendChild(div);
+  });
+}
+function refreshButtons() {
+  if (tab === 'prest') return;
+  const defs = tab === 'guard' ? GUARDS : tab === 'gadget' ? GADGETS : UPGS;
+  const store = tab === 'guard' ? S.guards : tab === 'gadget' ? S.gadgets : S.upgs;
+  document.querySelectorAll('#list .item button').forEach(btn => {
+    const d = defs.find(x => x.id === btn.dataset.id); if (!d) return;
+    const lvl = store[d.id] || 0; if (lvl >= (d.max || Infinity)) return;
+    btn.disabled = S.hugs < costOf(d, lvl);
+  });
+}
+function renderPrestige(el) {
+  const gain = prestigeGain();
+  const div = document.createElement('div'); div.className = 'prestige';
+  div.innerHTML =
+    '<div style="font-size:14px;margin-bottom:6px">⭐ <b>Nouvelle crèche</b></div>' +
+    '<div style="font-size:11px;color:#c9b8ee;margin-bottom:10px;line-height:1.5">Recommencez à zéro pour gagner des <b style="color:#ffd166">Étoiles</b>.<br>Chaque étoile = <b>+10%</b> de gains permanents.<br>Étoiles actuelles : <b style="color:#ffd166">' + S.stars + '</b> (bonus x' + starMult().toFixed(1) + ')<br>Câlins cumulés : <b>' + fmt(S.total) + '</b></div>' +
+    '<div style="font-size:13px;margin-bottom:8px">Gain possible : <b style="color:#ffd166">+' + gain + ' ⭐</b></div>';
+  const btn = document.createElement('button'); btn.textContent = gain >= 1 ? 'RECOMMENCER (+' + gain + ' ⭐)' : 'Besoin de ' + fmt(50000) + ' câlins cumulés';
+  btn.disabled = gain < 1;
+  btn.style.cssText = 'font-family:monospace;font-weight:bold;width:100%;padding:12px;border:2px solid #000;border-radius:6px;background:#ffd166;color:#102;box-shadow:0 3px 0 #000;cursor:pointer';
+  if (gain < 1) btn.style.cssText += ';background:#6a5d8a;color:#a99ccb;cursor:not-allowed';
+  btn.onclick = () => {
+    if (gain < 1) return;
+    if (!confirm('Recommencer avec +' + gain + ' ⭐ ?')) return;
+    S.stars += gain; S.prestiges++; S.hugs = 0; S.total = 0; S.rep = 100;
+    GUARDS.forEach(g => S.guards[g.id] = 0); GADGETS.forEach(g => S.gadgets[g.id] = 0); UPGS.forEach(u => S.upgs[u.id] = 0);
+    babies = []; saveGame(); toast('Nouvelle crèche ! +' + gain + ' ⭐'); renderList(); updateHUD();
+  };
+  div.appendChild(btn); el.appendChild(div);
+}
+
+let aud = null;
+function sfxBuy() {
+  try {
+    aud = aud || new (window.AudioContext || window.webkitAudioContext)();
+    const o = aud.createOscillator(), g = aud.createGain();
+    o.type = 'square'; o.frequency.setValueAtTime(520, aud.currentTime); o.frequency.linearRampToValueAtTime(880, aud.currentTime + .1);
+    g.gain.setValueAtTime(.05, aud.currentTime); g.gain.exponentialRampToValueAtTime(.001, aud.currentTime + .15);
+    o.connect(g); g.connect(aud.destination); o.start(); o.stop(aud.currentTime + .15);
+  } catch (e) {}
+}
+
+function updateHUD() {
+  document.getElementById('hugs').textContent = fmt(S.hugs);
+  document.getElementById('cps').textContent = fmt(cps());
+  document.getElementById('starn').textContent = S.stars;
+  document.getElementById('mult').textContent = allMult().toFixed(2).replace(/\.?0+$/, '');
+  const r = document.getElementById('rep');
+  r.textContent = '⭐ Réputation ' + Math.round(S.rep) + '%'; r.style.color = S.rep > 60 ? '#7be38a' : S.rep > 30 ? '#ffb347' : '#ff4d6d';
+  refreshButtons();
+  if (tab === 'prest' && Math.random() < 0.1) renderList();
+}
+
+// ==================== GAINS HORS-LIGNE ====================
+(function offline() {
+  const now = Date.now(), away = Math.min((now - (S.lastSave || now)) / 1000, 8 * 3600);
+  if (away > 60) {
+    const gain = cps() * away * 0.5;
+    if (gain > 1) { S.hugs += gain; S.total += gain; setTimeout(() => toast('Absent ' + Math.round(away / 60) + ' min : +' + fmt(gain) + ' 💗'), 500); }
+  }
+})();
+
+window.addEventListener('beforeunload', saveGame);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveGame(); });
+renderList(); updateHUD();
+for (let i = 0; i < 2; i++) spawnBaby();
+requestAnimationFrame(tick);
 </script>
 </body>
 </html>
